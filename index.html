@@ -10,6 +10,20 @@
 <meta name="apple-mobile-web-app-title" content="한길승강기 점검">
 <title>한길승강기 현장 점검 관리</title>
 <style>
+/* 같은 건물에 있는 다른 호기 고르기 (신규 등록 때만 뜬다) */
+#sibsBox{margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);overflow:hidden;}
+#sibsBox .sb-head{padding:7px 10px;background:var(--chip);font-size:12px;font-weight:700;
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+#sibsBox .sb-head .sb-act{margin-left:auto;display:flex;gap:4px;}
+#sibsBox .sb-act button{font-size:11px;padding:2px 7px;border:1px solid var(--line);
+  border-radius:5px;background:var(--card);cursor:pointer;}
+#sibsBox label{display:flex;align-items:center;gap:7px;padding:6px 10px;border-top:1px solid var(--line);
+  font-size:12px;cursor:pointer;}
+#sibsBox label.off{opacity:.5;cursor:default;}
+#sibsBox input[type=checkbox]{width:16px;height:16px;flex:none;}
+#sibsBox .sb-no{font-weight:700;font-feature-settings:"tnum";}
+#sibsBox .sb-sub{color:var(--muted);font-size:11px;}
+#sibsBox .sb-warn{color:var(--danger);font-size:11px;font-weight:700;}
   :root{
     --base-font: 15px;
     --primary:#1746a2;
@@ -588,6 +602,7 @@
         <input type="text" id="f_elevno" placeholder="예: 2039-840" style="flex:1;">
         <button class="btn sm" id="autoFetchBtn">자동조회</button>
       </div>
+      <div id="sibsBox" style="display:none;"></div>
     </div>
     <div class="sec-head">현장 공통 정보 <span class="sec-note" id="siteSecNote">이 현장 전체에 함께 적용</span></div>
     <div class="field"><label>건물명</label><input type="text" id="f_name" placeholder="예: 성산고시텔"></div>
@@ -2349,6 +2364,7 @@ function openSiteModal(key){
     if(filterState.assignee) setField("f_assignee", filterState.assignee);
     delRow.style.display="none";
   }
+  clearSiblings();          // 지난번에 고른 호기가 남아 있지 않게
   openModalById("siteModal");
 }
 /* 선택 목록 채우기 - 시트에 실제로 쓰이는 이름만 모아서 보여줌.
@@ -2401,6 +2417,9 @@ function saveSite(){
   const whoChanged = !!before &&
     ((before.assignee||"") !== data.assignee);
   const sibs=[];   // 같이 옮겨야 할 같은 현장의 다른 호기
+  let extra=[];    // 신규 등록 때 같은 건물에서 함께 넣기로 고른 호기
+  // 자동조회로 정보센터에서 찾은 승강기인가 - 찾았다면 '정보센터 미등록' 목록에 올리지 않는다
+  const inCenter = !!foundInCenter && foundInCenter===normNo(data.elevNo);
   if(editingKey){
     edits[editingKey]={...(edits[editingKey]||{}), ...data};
     const me=getAllSites().find(x=>x._key===editingKey);
@@ -2418,13 +2437,32 @@ function saveSite(){
     data.id="a"+Date.now(); data.source="added";
     addedSites.push(data); saveAdded();
     // 앱에서 새로 만든 현장은 아직 국가승강기정보센터에 없다 → '정보센터 미등록' 목록에 올린다
-    newKey = /\d/.test(data.elevNo||"") ? data.elevNo : "A:"+data.id;
-    newsites[newKey]={
-      name:data.name, addr:data.addr, elevNo:data.elevNo,
-      assignee:data.assignee,
-      addedAt:todayStr(), addedBy:getUserName()
-    };
-    saveNewsites();
+    // 자동조회로 정보센터에서 찾은 승강기는 이미 등록돼 있으므로 '미등록' 목록에 올리지 않는다.
+    // (같은 건물에서 함께 넣은 호기들도 같은 이유로 올리지 않는다 - 둘이 어긋나면 혼란스럽다)
+    if(!inCenter){
+      newKey = /\d/.test(data.elevNo||"") ? data.elevNo : "A:"+data.id;
+      newsites[newKey]={
+        name:data.name, addr:data.addr, elevNo:data.elevNo,
+        assignee:data.assignee,
+        addedAt:todayStr(), addedBy:getUserName()
+      };
+      saveNewsites();
+    }
+    // 같은 건물에서 같이 등록하기로 고른 호기들 — 건물 정보는 그대로 쓰고 호기 정보만 바꾼다.
+    // 이 호기들은 정보센터에서 찾아온 것이라 '정보센터 미등록' 목록에는 올리지 않는다.
+    extra = checkedSiblings().map(function(x){
+      return {
+        elevNo: fmtNo(x.no),
+        name: data.name, addr: data.addr, assignee: data.assignee,
+        access: data.access, memo: data.memo, owner: data.owner, check: "",
+        type: [x.kind, x.model].filter(Boolean).join(" ").trim(),
+        month: (/^\d{4}-\d{2}/.test(x.applcEn||"") ? (+x.applcEn.slice(5,7))+"월" : ""),
+        emergency: "",
+        id: "a"+Date.now()+"_"+digits(x.no), source: "added"
+      };
+    });
+    extra.forEach(function(o){ addedSites.push(o); });
+    if(extra.length) saveAdded();
   }
   // 시트(전체 현장 탭)에도 반영: 번호로 행을 찾아 수정, 없으면 새 행 추가
   if(APPS_SCRIPT_URL){
@@ -2435,10 +2473,11 @@ function saveSite(){
       owner:data.owner, emergency:o.emergency,
       // 새로 추가한 현장이면 서버가 '앱_신규현장' 탭에도 한 줄 남긴다
       isNew: !!isNewOne, ckey: isNewOne? newKey : "", user: getUserName()});
-    pendingQueue.push(payload(data, !editingKey));
+    pendingQueue.push(payload(data, !editingKey && !inCenter));
     sibs.forEach(x=>pendingQueue.push(payload(x, false)));   // 현장 전체를 같이 이동
+    extra.forEach(x=>pendingQueue.push(payload(x, false)));  // 같은 건물의 다른 호기도 시트에 추가
     savePending(); flushPending();
-    toast(!editingKey ? "추가됨 — 시트에도 반영됩니다"
+    toast(!editingKey ? (extra.length ? `${extra.length+1}대 추가됨 — 시트에도 반영됩니다` : "추가됨 — 시트에도 반영됩니다")
          : sibs.length ? `수정됨 — 이 현장 ${sibs.length+1}대 담당자가 함께 바뀝니다`
          : "수정됨 — 시트에도 반영됩니다");
   }else{
@@ -2496,7 +2535,64 @@ async function autoFillFromElevNo(){
     setField("f_type", ((j.kind||"")+" "+(j.model||"")).trim());
     if(j.applcEn && /^\d{4}-\d{2}/.test(j.applcEn)) setField("f_month", (+j.applcEn.slice(5,7))+"월");
     toast("자동 입력 완료 ("+(j.buld||j.addr)+")");
+    loadSiblings(no);     // 같은 건물에 다른 호기가 있으면 같이 등록할 수 있게 보여준다
   }catch(e){ toast("조회 실패 — 인터넷 연결 확인"); }
+}
+
+/* ── 같은 건물의 다른 호기 ──────────────────────────────────────────────
+   건물에 승강기가 여러 대 있으면 한 대씩 치지 않고 한 번에 등록한다.
+   정보센터가 건물관리번호로 묶어주므로 이름이 같은 다른 건물이 섞이지 않는다.
+   남의 회사가 관리하는 호기도 같이 나오므로 기본으로 체크하지 않고 업체명을 보여준다. */
+let sibList=[];
+let foundInCenter="";   // 자동조회로 정보센터에서 실제로 찾은 승강기번호
+function clearSiblings(){ sibList=[]; foundInCenter=""; const b=document.getElementById("sibsBox"); b.style.display="none"; b.innerHTML=""; }
+async function loadSiblings(no){
+  const box=document.getElementById("sibsBox");
+  if(editingKey){ clearSiblings(); return; }          // 수정할 때는 안 쓴다
+  try{
+    const res=await fetch(APPS_SCRIPT_URL+"?action=buld&no="+no+"&token="+encodeURIComponent(APP_TOKEN));
+    const j=await res.json();
+    if(j.buld) foundInCenter=normNo(no);      // 정보센터에 있는 승강기 → '미등록' 목록에 올릴 필요 없다
+    const have=new Set(getAllSites().map(x=>normNo(x.elevNo)).filter(Boolean));
+    sibList=(j.list||[]).filter(x=>normNo(x.no)!==normNo(no));
+    if(!sibList.length){ clearSiblings(); return; }
+    const addable=sibList.filter(x=>!have.has(normNo(x.no)));
+    box.style.display="block";
+    box.innerHTML=
+      '<div class="sb-head">이 건물에 승강기 '+(sibList.length+1)+'대가 있습니다'
+      + '<span class="sb-act">'
+      + '<button type="button" data-sb="all">전체 선택</button>'
+      + '<button type="button" data-sb="none">전체 해제</button></span></div>'
+      + sibList.map(function(x){
+          const dup=have.has(normNo(x.no));
+          const on=!dup && x.mine;
+          return '<label class="'+(dup?"off":"")+'">'
+            + '<input type="checkbox" value="'+esc(x.no)+'"'+(on?" checked":"")+(dup?" disabled":"")+'>'
+            + '<span class="sb-no">'+esc(fmtNo(x.no))+'</span>'
+            + '<span class="sb-sub">'+esc([x.asign?x.asign+"호기":"",x.kind,x.stts].filter(Boolean).join(" · "))+'</span>'
+            + (dup ? '<span class="sb-sub" style="margin-left:auto;">이미 등록됨</span>'
+                   : (!x.mine ? '<span class="sb-warn" style="margin-left:auto;">'+esc(x.mnt||"다른 업체")+' 관리</span>' : ""))
+            + '</label>';
+        }).join("");
+    box.querySelectorAll("[data-sb]").forEach(function(b){
+      b.onclick=function(){
+        const on=b.dataset.sb==="all";
+        box.querySelectorAll("input[type=checkbox]:not([disabled])").forEach(function(c){ c.checked=on; });
+      };
+    });
+    if(addable.length) toast("이 건물에 "+(sibList.length+1)+"대 — 같이 등록할 호기를 고르세요");
+  }catch(e){ clearSiblings(); }
+}
+function checkedSiblings(){
+  const box=document.getElementById("sibsBox");
+  if(box.style.display==="none") return [];
+  const on=[...box.querySelectorAll("input[type=checkbox]:checked:not([disabled])")].map(c=>c.value);
+  return sibList.filter(x=>on.includes(x.no));
+}
+/* 시트 표기에 맞춰 앞 4자리 뒤에 하이픈 */
+function fmtNo(v){
+  const d=digits(v);
+  return (d.length>=5 && d.length<=8) ? d.slice(0,4)+"-"+d.slice(4) : (v||"");
 }
 
 /* =========================================================================
