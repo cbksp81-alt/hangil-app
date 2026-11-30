@@ -401,7 +401,8 @@
   .list-row.done{background:var(--card);border-left-color:var(--ok);}
   .lr-main{flex:1;min-width:0;}
   .lr-name{font-weight:700;font-size:1em;cursor:default;}
-  .lr-no{font-weight:800;font-size:1.15em;color:var(--primary);font-variant-numeric:tabular-nums;letter-spacing:0;}
+  .lr-no{font-weight:800;font-size:1.15em;color:var(--primary);font-variant-numeric:tabular-nums;letter-spacing:0;
+    cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px;}
   .lr-sub{font-size:.8em;color:var(--muted);margin-top:3px;word-break:break-all;font-variant-numeric:tabular-nums;}
   .lr-note{font-size:.78em;color:var(--warn);margin-top:2px;}
   .list-row input[type=checkbox]{width:28px;height:28px;border-radius:var(--r-sm);accent-color:var(--ok);flex:0 0 auto;}
@@ -1969,7 +1970,7 @@ function renderCalRow(e){
     <div class="list-row ${done?'done':''}">
       <div class="lr-main">
         <div class="lr-name"><span data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.name)||"(이름없음)"}</span></div>
-        <div class="lr-sub">${esc(s.addr)||"-"} · <span class="lr-no">${esc(s.elevNo)||"번호없음"}</span>${s.access?(" · "+esc(s.access)):""}</div>
+        <div class="lr-sub">${esc(s.addr)||"-"} · <span class="lr-no" data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.elevNo)||"번호없음"}</span>${s.access?(" · "+esc(s.access)):""}</div>
         ${info}
       </div>
       <input type="checkbox" data-act="check" data-no="${esc(s.ckey)}" ${done?"checked":""}>
@@ -1994,7 +1995,7 @@ function renderListRow(s){
     <div class="list-row ${done?'done':''}">
       <div class="lr-main">
         <div class="lr-name"><span data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.name)||"(이름없음)"}</span> ${s.month?`<span class="m-badge">${esc(s.month)}</span>`:""} ${reg?`<span class="reg-badge">등록✔</span>`:""}${isNewUnreg(s)?` <span class="new-badge">신규·미등록</span>`:""}${(()=>{const v2=insp2[digits(s.elevNo)];return v2&&/조건부|불합격/.test(v2.result||"")?` <span class="delay-badge">${esc(v2.result)}</span>`:"";})()}${done?` <span class="done-info">✔${c.user?(" "+c.user):""}</span>`:""}</div>
-        <div class="lr-sub">${esc(s.addr)||"-"} · <span class="lr-no">${esc(s.elevNo)||"번호없음"}</span>${s.access?(" · "+esc(s.access)):""}</div>
+        <div class="lr-sub">${esc(s.addr)||"-"} · <span class="lr-no" data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.elevNo)||"번호없음"}</span>${s.access?(" · "+esc(s.access)):""}</div>
         ${stTag?`<div style="margin-top:3px;">${stTag}</div>`:""}
         ${note?`<div class="lr-note">📝 ${esc(note)}</div>`:""}
       </div>
@@ -2249,7 +2250,7 @@ function openDetail(key){
       앱에서 추가된 현장입니다. 국가승강기정보센터에는 아직 등록되지 않았습니다.
       ${newsites[s.ckey].addedBy?`<br><span style="font-size:.9em">추가: ${esc(newsites[s.ckey].addedAt||"")} · ${esc(newsites[s.ckey].addedBy||"")}</span>`:""}
       <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
-        <button class="btn sm" id="newsiteGo">정보센터 열기</button>
+        <button class="btn sm" id="newsiteGo">정보센터 홈 (등록하러 가기)</button>
         <button class="btn sm ok" id="newsiteDone">정보센터 등록 완료 처리</button>
       </div>
       <div style="margin-top:6px;font-size:.88em;">정보센터에 등록을 마친 뒤 [등록 완료 처리]를 누르면 이 목록에서 빠집니다. (현장 자료는 그대로 남습니다)</div>
@@ -2278,11 +2279,14 @@ function openDetail(key){
       <div>${isDone(s.ckey)?"✅ 완료 ("+(c.date||"")+(c.user?(" · "+c.user):"")+")":"⬜ 미점검"}</div></div>
     <div class="modal-actions" style="margin-top:10px;">
       <button class="btn sm secondary" id="detailEdit">현장 정보 수정</button>
+      ${/\d/.test(s.elevNo||"")?`<button class="btn sm ghost" id="detailQR">🔎 정보센터에서 보기</button>`:""}
       <button class="btn sm ghost" id="detailBand">📗 밴드</button>
       <button class="btn sm danger" id="detailDelCheck">점검 기록 삭제</button>
     </div>
   `;
   document.getElementById("detailEdit").onclick=()=>{ closeModal("detailModal"); openSiteModal(s._key); };
+  const dq=document.getElementById("detailQR");
+  if(dq) dq.onclick=()=>openQR(s.elevNo);
   const nsGo=document.getElementById("newsiteGo");
   if(nsGo) nsGo.onclick=()=>window.open("https://www.elevator.go.kr/","_blank");
   const nsDone=document.getElementById("newsiteDone");
