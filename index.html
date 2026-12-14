@@ -383,6 +383,14 @@
   .inv-adm b{color:var(--text);font-variant-numeric:tabular-nums;}
   .inv-two{display:flex;gap:8px;}
   .inv-two input{flex:1;min-width:0;}
+  .sched-badge{display:inline-block;padding:1px 7px;border-radius:var(--pill);background:#fde8e8;color:var(--danger);font-size:.72em;font-weight:700;}
+  .sched-badge.in{background:#e6f2ea;color:var(--ok);}
+  .sc-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);margin-bottom:6px;}
+  .sc-row .sc-main{flex:1;min-width:0;}
+  .sc-row .sc-name{font-weight:700;word-break:break-all;}
+  .sc-row .sc-sub{font-size:.76em;color:var(--muted);margin-top:2px;}
+  .sc-when{text-align:right;white-space:nowrap;font-size:.8em;}
+  .sc-when b{display:block;font-size:1.15em;}
   #invAdmModal{z-index:125;}
   #invPriceModal{z-index:115;}
   #invPhotoModal{z-index:130;}
@@ -553,6 +561,16 @@
   </div>
 </div>
 
+<!-- 계약 시작·해지 예약 목록 -->
+<div class="modal-back" id="schedModal">
+  <div class="modal">
+    <h3>예약된 변경</h3>
+    <div class="inv-adm">적용일 새벽 1시에 서버가 알아서 처리합니다. 앱이나 PC가 꺼져 있어도 됩니다.</div>
+    <div id="schedList"></div>
+    <div class="modal-actions"><button class="btn" id="schedClose">닫기</button></div>
+  </div>
+</div>
+
 <!-- 관리자 로그인 (자재 단가를 보려면 필요) -->
 <div class="modal-back" id="invAdmModal">
   <div class="modal">
@@ -691,6 +709,8 @@
     <div class="field"><label>건물명<span class="sec-note" id="f_nameNote"></span></label><input type="text" id="f_name" placeholder="예: 성산고시텔"></div>
     <div class="field"><label>현장주소</label><input type="text" id="f_addr" placeholder="예: 오산시 성산새싹길 12"></div>
     <div class="field"><label>담당자 <span class="sec-note" id="f_whoNote"></span></label><select id="f_assignee"></select></div>
+    <div class="field" id="f_startField" style="display:none"><label>계약 시작일 <span class="sec-note">비우면 지금 바로 등록 · 날짜를 넣으면 그날 새벽부터 목록에 나옵니다</span></label>
+      <input type="date" id="f_start"></div>
     <div class="field"><label>출입 정보 (현관·키 등)</label><input type="text" id="f_access" placeholder="예: 현관 4533"></div>
     <div class="field"><label>건물주 연락처</label><input type="text" id="f_owner" placeholder="예: 010-0000-0000"></div>
     <div class="field"><label>비고</label><input type="text" id="f_memo" placeholder="예: FM현장 / 신규"></div>
@@ -707,6 +727,9 @@
     <div class="modal-actions">
       <button class="btn secondary" id="siteCancel">취소</button>
       <button class="btn" id="siteSave">저장</button>
+    </div>
+    <div class="modal-actions" id="siteSchedRow" style="display:none;">
+      <button class="btn secondary" id="siteSched" style="flex:1;">해지 예약 (날짜 지정)</button>
     </div>
     <div class="modal-actions" id="siteDeleteRow" style="display:none;">
       <button class="btn danger" id="siteDelete" style="flex:1;">이 현장 삭제</button>
@@ -766,6 +789,8 @@
         <button data-fs="18px" style="font-size:1.1em">가</button>
       </div>
     </div>
+    <div class="field"><label>계약 시작·해지 예약</label>
+      <button class="btn secondary" id="schedCount" style="width:100%">예약된 변경</button></div>
     <div class="modal-actions"><button class="btn" id="settingsClose">닫기</button></div>
   </div>
 </div>
@@ -887,6 +912,8 @@ let regs = lsGet("hg_regs", {});   // 정보센터 자체점검 등록현황 { �
 let insp = lsGet("hg_insp", {});   // 검사유효기간 { 숫자번호: {begin, end, status, kind} }
 let ins = lsGet("hg_ins", {});     // 보험가입 { 숫자번호: {company, st, en} }
 let insp2 = lsGet("hg_insp2", {}); // 최근 검사판정 { 숫자번호: {result, date, kind} }
+/* 계약 시작·해지 예약 (서버가 매일 새벽 1시에 알아서 반영한다 — 앱이 꺼져 있어도 된다) */
+let scheds = lsGet("hg_scheds", []);
 let books = lsGet("hg_books", {});       // 정보센터에서 가져온 검사 예약 { 숫자번호: [{date,time,kind,who,org,conf,name}] }
 let newsites = lsGet("hg_newsites", {}); // 앱에서 추가했지만 아직 정보센터에 등록 안 된 현장 { ckey: {name,addr,assignee,...} }
 let pendingQueue = lsGet("hg_pending", []); // 공유 모드: 서버 전송 대기 중인 기록
@@ -987,6 +1014,15 @@ const STATE_LABEL={planned:"검사 예정", soon:"만료 임박", overdue:"만�
 
 /* 이 승강기에 잡혀 있는 검사 일정 (정보센터에서 가져온 것) */
 function bookingsFor(s){ return books[digits(s.elevNo)] || []; }
+/* 이 승강기에 걸려 있는 계약 예약 (대기 중인 것만 서버가 내려준다) */
+function schedFor(s){ const d=digits(s.elevNo); return d ? scheds.filter(x=>x.no===d) : []; }
+function schedBadge(s){
+  return schedFor(s).map(x=>{
+    const d=(x.at||"").slice(5).replace("-","/");
+    return x.kind==="해지" ? `<span class="sched-badge">${d} 해지 예정</span>`
+                           : `<span class="sched-badge in">${d} 시작 예정</span>`;
+  }).join(" ");
+}
 /* 오늘 이후 일정 중 가장 가까운 것. 지난 일정만 있으면 null */
 function nextBooking(s){
   const t=todayStr();
@@ -1214,6 +1250,7 @@ async function loadSheets(){
       // 이 기기에 있는 목록을 그대로 둔다 (||{} 로 덮어쓰면 방금 추가한 현장이 사라짐)
       if(j.newsites && typeof j.newsites==="object") newsites=j.newsites;
       if(j.books && typeof j.books==="object") books=j.books;   // 검사 예약 일정
+      if(Array.isArray(j.scheds)) { scheds=j.scheds; lsSet("hg_scheds",scheds); }   // 계약 시작·해지 예약
       try{ lsSet("hg_regs",regs); lsSet("hg_insp",insp); lsSet("hg_ins",ins); lsSet("hg_insp2",insp2); lsSet("hg_newsites",newsites); lsSet("hg_books",books); }catch(e){}
       applyRegsToChecks();
       st.textContent=`승강기 ${SITES.length+addedSites.length}대 · 공유 중`;
@@ -1426,6 +1463,69 @@ async function invAdmCheck(){
     return false;
   }catch(e){ return null; }               // null = 연결이 안 돼서 확인 못 함
 }
+/* 계약 예약을 서버로 바로 보낸다 (대기열을 안 탄다 - 관리자가 결과를 바로 봐야 하므로) */
+async function sendSched(body){
+  if(!APPS_SCRIPT_URL){ toast("서버 연결이 필요합니다"); return null; }
+  try{
+    const res=await fetch(APPS_SCRIPT_URL,{ method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"},
+      body:JSON.stringify({...body, token:APP_TOKEN, ak:invAdmKey||"", user:getUserName()||""}) });
+    return await res.json();
+  }catch(e){ toast("연결이 안 됩니다 — 잠시 뒤 다시 해 주세요"); return null; }
+}
+/* 예약을 건 뒤 목록을 다시 받아 화면에 반영 */
+async function refreshScheds(){
+  if(!APPS_SCRIPT_URL) return;
+  try{
+    const res=await fetch(`${APPS_SCRIPT_URL}?action=data&token=${encodeURIComponent(APP_TOKEN)}&cb=${Date.now()}`);
+    const j=await res.json();
+    if(Array.isArray(j.scheds)){ scheds=j.scheds; lsSet("hg_scheds",scheds); }
+  }catch(e){}
+  renderScheds(); render();
+}
+/* 해지 예약 걸기 (관리자) */
+async function schedEnd(){
+  if(!editingKey) return;
+  const s=getAllSites().find(x=>x._key===editingKey); if(!s) return;
+  if(!invAdmin()){ toast("관리자만 예약할 수 있습니다"); return; }
+  if(!/\d/.test(s.elevNo||"")){ toast("승강기번호가 있어야 예약할 수 있습니다"); return; }
+  const at=(prompt(`언제부터 목록에서 뺄까요?  (예: 2027-01-01)\n\n${s.name||""} · ${s.elevNo}\n\n그날 새벽에 전체 현장·담당자 탭에서 사라집니다.\n그 전날까지는 점검 목록에 그대로 있습니다.`, "")||"").trim();
+  if(!at) return;
+  if(!confirm(`${at} 부터 해지로 처리합니다.\n\n${s.name||""} · ${s.elevNo}\n담당 ${s.assignee||"-"}\n\n그날 새벽 1시에 목록에서 사라집니다.\n지운 내용은 「앱_삭제현장」에 남으니 되살릴 수 있습니다.\n\n예약할까요?`)) return;
+  const j=await sendSched({ type:"sched", kind:"해지", at:at, elevNo:s.elevNo, name:s.name, addr:s.addr, assignee:s.assignee });
+  if(!j) return;
+  if(j.error){ toast(j.error); return; }
+  closeModal("siteModal");
+  toast(`해지 예약됨 — ${j.at} 부터`);
+  await refreshScheds();
+}
+/* 예약 취소 */
+async function schedCancel(no, at, kind){
+  const j=await sendSched({ type:"schedcancel", elevNo:no, at:at, kind:kind });
+  if(!j) return;
+  if(j.error){ toast(j.error); return; }
+  toast("예약 취소됨");
+  await refreshScheds();
+}
+function renderScheds(){
+  const box=document.getElementById("schedList"); if(!box) return;
+  const btn=document.getElementById("schedCount");
+  if(btn) btn.textContent = scheds.length ? `예약된 변경 ${scheds.length}건` : "예약된 변경 없음";
+  if(!scheds.length){ box.innerHTML=`<div class="empty">걸려 있는 예약이 없습니다</div>`; return; }
+  const sorted=[...scheds].sort((a,b)=>(a.at||"").localeCompare(b.at||""));
+  box.innerHTML=sorted.map(x=>`
+    <div class="sc-row">
+      <div class="sc-main">
+        <div class="sc-name">${esc(x.name)||"(이름없음)"} <span class="sched-badge${x.kind==="해지"?"":" in"}">${esc(x.kind)}</span></div>
+        <div class="sc-sub">${esc(fmtNo(x.no))}${x.addr?" · "+esc(x.addr):""}${x.who?" · 담당 "+esc(x.who):""}${x.by?" · 신청 "+esc(x.by):""}</div>
+      </div>
+      <div class="sc-when"><b>${esc((x.at||"").slice(5).replace("-","/"))}</b>${esc((x.at||"").slice(0,4))}</div>
+      ${invAdmin()?`<button class="btn ghost sm sc-x" data-no="${esc(x.no)}" data-at="${esc(x.at)}" data-kind="${esc(x.kind)}">취소</button>`:""}
+    </div>`).join("");
+  box.querySelectorAll(".sc-x").forEach(b=>b.onclick=()=>{
+    if(confirm(`이 예약을 취소할까요?\n\n${b.dataset.at} · ${b.dataset.kind}`)) schedCancel(b.dataset.no, b.dataset.at, b.dataset.kind);
+  });
+}
+function openSchedModal(){ renderScheds(); openModalById("schedModal"); refreshScheds(); }
 function renderInvAdmBar(){
   const bar=document.getElementById("invAdmBar"), tab=document.getElementById("invPriceTab");
   if(!bar||!tab) return;
@@ -2480,7 +2580,7 @@ function renderListRow(s){
   return `
     <div class="list-row ${done?'done':''}">
       <div class="lr-main">
-        <div class="lr-name"><span data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.name)||"(이름없음)"}</span> ${s.month?`<span class="m-badge">${esc(s.month)}</span>`:""} ${reg?`<span class="reg-badge">등록✔</span>`:""}${isNewUnreg(s)?` <span class="new-badge">신규·미등록</span>`:""}${(()=>{const v2=insp2[digits(s.elevNo)];return v2&&/조건부|불합격/.test(v2.result||"")?` <span class="delay-badge">${esc(v2.result)}</span>`:"";})()}${done?` <span class="done-info">✔${c.user?(" "+c.user):""}</span>`:""}</div>
+        <div class="lr-name"><span data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.name)||"(이름없음)"}</span> ${s.month?`<span class="m-badge">${esc(s.month)}</span>`:""} ${reg?`<span class="reg-badge">등록✔</span>`:""}${isNewUnreg(s)?` <span class="new-badge">신규·미등록</span>`:""}${(()=>{const v2=insp2[digits(s.elevNo)];return v2&&/조건부|불합격/.test(v2.result||"")?` <span class="delay-badge">${esc(v2.result)}</span>`:"";})()}${done?` <span class="done-info">✔${c.user?(" "+c.user):""}</span>`:""} ${schedBadge(s)}</div>
         <div class="lr-sub">${esc(s.addr)||"-"} · <span class="lr-no" data-act="qr" data-no="${esc(s.elevNo)}">${esc(s.elevNo)||"번호없음"}</span>${s.access?(" · "+esc(s.access)):""}</div>
         ${stTag?`<div style="margin-top:3px;">${stTag}</div>`:""}
         ${note?`<div class="lr-note">📝 ${esc(note)}</div>`:""}
@@ -2596,6 +2696,7 @@ function renderGroup(g){
         ${isNewUnreg(s)?`<span class="new-badge">신규·미등록</span>`:""}
         ${bad?`<span class="delay-badge" data-act="detail" data-key="${s._key}" style="cursor:pointer">${esc(v2.result)}</span>`:""}
         ${(!reg&&dl>=3&&settings.warn)?`<span class="delay-badge">등록지연 ${dl}일</span>`:""}
+        ${schedBadge(s)}
         ${done?`<span class="done-info">✔ ${c.date||""}</span>`:""}
         <span class="elev-check">
           <input type="checkbox" data-act="check" data-no="${esc(s.ckey)}" ${done?"checked":""}>
@@ -2828,6 +2929,10 @@ function openSiteModal(key){
   nameEl.title=canName?(key?"관리자 — 이 현장 모든 호기의 건물명이 함께 바뀝니다":""):"건물명은 관리자만 바꿀 수 있습니다";
   const whoNote=document.getElementById("f_whoNote");
   if(whoNote) whoNote.textContent = key ? "" : "필수 — 담당 없이는 등록되지 않습니다";
+  // 계약 시작일 예약은 관리자만, 그리고 새로 추가할 때만
+  const stF=document.getElementById("f_startField");
+  if(stF) stF.style.display = (!key && invAdmin()) ? "" : "none";
+  const stI=document.getElementById("f_start"); if(stI && !key) stI.value="";
   const nameNote=document.getElementById("f_nameNote");
   if(nameNote) nameNote.textContent = !key ? "" : (canName ? " 관리자 — 이 현장 전체가 함께 바뀝니다" : " 관리자만 변경 가능");
   const note=document.getElementById("siteSecNote");
@@ -2854,9 +2959,14 @@ function openSiteModal(key){
     delRow.style.display = (mine || invAdmin()) ? "flex" : "none";
     const delBtn=document.getElementById("siteDelete");
     if(delBtn) delBtn.textContent = mine ? "이 현장 삭제 (내가 추가한 현장)" : "이 현장 삭제 (관리자)";
+    // 해지 예약은 관리자만, 그리고 승강기번호가 있어야 건다
+    const seRow=document.getElementById("siteSchedRow");
+    if(seRow) seRow.style.display = (invAdmin() && /\d/.test(s.elevNo||"")) ? "flex" : "none";
   }else{
     note.textContent="이 현장 전체에 함께 적용";
     title.textContent="현장 추가";
+    const seRow2=document.getElementById("siteSchedRow");
+    if(seRow2) seRow2.style.display="none";
     ["f_elevno","f_name","f_addr","f_type","f_month","f_assignee","f_access","f_memo","f_owner","f_emergency"].forEach(id=>setField(id,""));
     // 지금 보고 있는 담당자·팀을 미리 넣어줌 - 추가하면 바로 그 사람 목록으로 들어간다
     if(filterState.assignee) setField("f_assignee", filterState.assignee);
@@ -2904,6 +3014,21 @@ async function saveSite(){
     toast("담당을 먼저 지정해 주세요 — 담당 없이는 등록되지 않습니다");
     const who=document.getElementById("f_assignee");
     if(who){ who.focus(); try{ who.scrollIntoView({block:"center"}); }catch(e){} }
+    return;
+  }
+  // 계약 시작일을 넣었으면 지금 등록하지 않고 그날로 예약한다
+  const startAt = (!editingKey && invAdmin()) ? (document.getElementById("f_start").value||"").trim() : "";
+  if(startAt){
+    if(!/\d/.test(data.elevNo||"")){ toast("예약하려면 승강기번호가 있어야 합니다"); return; }
+    if(!confirm(`${startAt} 부터 목록에 나오도록 예약합니다.\n\n${data.name||""} · ${data.elevNo}\n담당 ${data.assignee||"-"}\n\n그날 새벽 1시에 전체 현장·담당자 탭에 들어갑니다.\n그 전에는 목록에 안 보입니다.\n\n예약할까요?`)) return;
+    const j=await sendSched({ type:"sched", kind:"등록", at:startAt, elevNo:data.elevNo, name:data.name,
+      addr:data.addr, assignee:data.assignee, kindName:data.type, month:data.month,
+      access:data.access, memo:data.memo, owner:data.owner, emergency:data.emergency });
+    if(!j) return;
+    if(j.error){ toast(j.error); return; }
+    closeModal("siteModal");
+    toast(`${j.at} 시작으로 예약됨 — ${data.name}`);
+    await refreshScheds();
     return;
   }
   // 현장 공통 정보(주소·담당·출입·연락처·비고)는 같은 현장 모든 호기에 적용,
@@ -3333,6 +3458,9 @@ document.getElementById("invNewPhotoFile").onchange=async e=>{
 document.getElementById("invPhotoViewClose").onclick=()=>closeModal("invPhotoModal");
 document.querySelectorAll("#invNewSub .btn").forEach(b=>b.onclick=()=>setInvNewSub(b.dataset.s));
 document.querySelectorAll("#invViewTabs .btn").forEach(b=>b.onclick=()=>setInvView(b.dataset.v));
+document.getElementById("siteSched").onclick=schedEnd;
+document.getElementById("schedClose").onclick=()=>closeModal("schedModal");
+document.getElementById("schedCount").onclick=openSchedModal;
 document.getElementById("invAdmCancel").onclick=()=>closeModal("invAdmModal");
 document.getElementById("invAdmOk").onclick=invAdmLogin;
 document.getElementById("invAdm_pw").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); invAdmLogin(); } };
