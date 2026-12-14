@@ -690,7 +690,7 @@
     <div class="sec-head">현장 공통 정보 <span class="sec-note" id="siteSecNote">이 현장 전체에 함께 적용</span></div>
     <div class="field"><label>건물명<span class="sec-note" id="f_nameNote"></span></label><input type="text" id="f_name" placeholder="예: 성산고시텔"></div>
     <div class="field"><label>현장주소</label><input type="text" id="f_addr" placeholder="예: 오산시 성산새싹길 12"></div>
-    <div class="field"><label>담당자</label><select id="f_assignee"></select></div>
+    <div class="field"><label>담당자 <span class="sec-note" id="f_whoNote"></span></label><select id="f_assignee"></select></div>
     <div class="field"><label>출입 정보 (현관·키 등)</label><input type="text" id="f_access" placeholder="예: 현관 4533"></div>
     <div class="field"><label>건물주 연락처</label><input type="text" id="f_owner" placeholder="예: 010-0000-0000"></div>
     <div class="field"><label>비고</label><input type="text" id="f_memo" placeholder="예: FM현장 / 신규"></div>
@@ -2804,6 +2804,8 @@ function openSiteModal(key){
   nameEl.readOnly=!canName;
   nameEl.style.background=canName?"":"#e2e8f0";
   nameEl.title=canName?(key?"관리자 — 이 현장 모든 호기의 건물명이 함께 바뀝니다":""):"건물명은 관리자만 바꿀 수 있습니다";
+  const whoNote=document.getElementById("f_whoNote");
+  if(whoNote) whoNote.textContent = key ? "" : "필수 — 담당 없이는 등록되지 않습니다";
   const nameNote=document.getElementById("f_nameNote");
   if(nameNote) nameNote.textContent = !key ? "" : (canName ? " 관리자 — 이 현장 전체가 함께 바뀝니다" : " 관리자만 변경 가능");
   const note=document.getElementById("siteSecNote");
@@ -2872,9 +2874,12 @@ async function saveSite(){
       return;
     }
   }
-  // 담당자가 없으면 담당자별 목록에 안 나와서 아무도 못 본다 - 한 번 확인
+  // 담당자가 없으면 담당별 목록에 안 나와서 아무도 못 본다. 또 담당자 탭에도 줄이 안 생긴다 → 등록 자체를 막는다
   if(!editingKey && !data.assignee){
-    if(!confirm("담당을 지정하지 않으면 담당별 목록에 나오지 않습니다.\n그래도 저장할까요?")) return;
+    toast("담당을 먼저 지정해 주세요 — 담당 없이는 등록되지 않습니다");
+    const who=document.getElementById("f_assignee");
+    if(who){ who.focus(); try{ who.scrollIntoView({block:"center"}); }catch(e){} }
+    return;
   }
   // 현장 공통 정보(주소·담당·출입·연락처·비고)는 같은 현장 모든 호기에 적용,
   // 호기 정보(번호·기종·검사월·비상통화)는 이 호기에만 적용
