@@ -393,6 +393,7 @@
   .sc-when b{display:block;font-size:1.15em;}
   #invAdmModal{z-index:125;}
   #invPriceModal{z-index:115;}
+  #schedEndModal{z-index:115;}   /* 현장 수정 창 위에 뜬다 */
   #invPhotoModal{z-index:130;}
   #invPhotoModal img{display:block;width:100%;max-height:74vh;object-fit:contain;border-radius:var(--r);background:var(--line);}
   #invEditModal,#invAdjModal{z-index:110;}      /* 기록 창 위에 뜬다 */
@@ -557,6 +558,22 @@
     <div class="modal-actions">
       <button class="btn secondary" id="invNewCancel">취소</button>
       <button class="btn" id="invNewSave">등록하기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 해지 예약: 날짜 고르기 -->
+<div class="modal-back" id="schedEndModal">
+  <div class="modal">
+    <h3>해지 예약</h3>
+    <div class="inv-adm"><b id="schedEndTitle">-</b></div>
+    <div class="inv-adm">담당 <b id="schedEndWho">-</b></div>
+    <div class="field"><label>언제부터 목록에서 뺄까요?</label><input type="date" id="schedEnd_at"></div>
+    <div class="inv-adm">고른 날 새벽 1시에 「전체 현장」과 담당자 탭에서 사라집니다.<br>
+      그 전날까지는 점검 목록에 그대로 있습니다.</div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="schedEndCancel">취소</button>
+      <button class="btn" id="schedEndOk">해지 예약</button>
     </div>
   </div>
 </div>
@@ -1482,15 +1499,34 @@ async function refreshScheds(){
   }catch(e){}
   renderScheds(); render();
 }
-/* 해지 예약 걸기 (관리자) */
-async function schedEnd(){
+/* 날짜 도우미: 내일, 다음 달 1일 */
+function isoDay(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function tomorrowStr(){ const d=new Date(); d.setDate(d.getDate()+1); return isoDay(d); }
+function nextMonth1st(){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()+1); return isoDay(d); }
+
+/* 해지 예약 걸기 (관리자) - 날짜는 달력에서 고른다 */
+let schedEndKey=null;
+function schedEnd(){
   if(!editingKey) return;
   const s=getAllSites().find(x=>x._key===editingKey); if(!s) return;
   if(!invAdmin()){ toast("관리자만 예약할 수 있습니다"); return; }
   if(!/\d/.test(s.elevNo||"")){ toast("승강기번호가 있어야 예약할 수 있습니다"); return; }
-  const at=(prompt(`언제부터 목록에서 뺄까요?  (예: 2027-01-01)\n\n${s.name||""} · ${s.elevNo}\n\n그날 새벽에 전체 현장·담당자 탭에서 사라집니다.\n그 전날까지는 점검 목록에 그대로 있습니다.`, "")||"").trim();
-  if(!at) return;
+  schedEndKey=editingKey;
+  document.getElementById("schedEndTitle").textContent=(s.name||"(이름없음)")+"  ·  "+s.elevNo;
+  document.getElementById("schedEndWho").textContent=s.assignee||"-";
+  const el=document.getElementById("schedEnd_at");
+  el.min=tomorrowStr();                 // 오늘이나 지난 날은 못 고른다 (서버도 막는다)
+  el.value=nextMonth1st();              // 「다음 달 1일부터 해지」가 흔해서 미리 넣어 둔다
+  openModalById("schedEndModal");
+}
+async function schedEndGo(){
+  const s=getAllSites().find(x=>x._key===schedEndKey);
+  if(!s){ closeModal("schedEndModal"); return; }
+  const at=(document.getElementById("schedEnd_at").value||"").trim();
+  if(!at){ toast("날짜를 골라 주세요"); return; }
+  if(at<=todayStr()){ toast("내일 이후 날짜를 골라 주세요"); return; }
   if(!confirm(`${at} 부터 해지로 처리합니다.\n\n${s.name||""} · ${s.elevNo}\n담당 ${s.assignee||"-"}\n\n그날 새벽 1시에 목록에서 사라집니다.\n지운 내용은 「앱_삭제현장」에 남으니 되살릴 수 있습니다.\n\n예약할까요?`)) return;
+  closeModal("schedEndModal");
   const j=await sendSched({ type:"sched", kind:"해지", at:at, elevNo:s.elevNo, name:s.name, addr:s.addr, assignee:s.assignee });
   if(!j) return;
   if(j.error){ toast(j.error); return; }
@@ -2932,7 +2968,8 @@ function openSiteModal(key){
   // 계약 시작일 예약은 관리자만, 그리고 새로 추가할 때만
   const stF=document.getElementById("f_startField");
   if(stF) stF.style.display = (!key && invAdmin()) ? "" : "none";
-  const stI=document.getElementById("f_start"); if(stI && !key) stI.value="";
+  const stI=document.getElementById("f_start");
+  if(stI && !key){ stI.value=""; stI.min=tomorrowStr(); }   // 계약 시작도 내일 이후만
   const nameNote=document.getElementById("f_nameNote");
   if(nameNote) nameNote.textContent = !key ? "" : (canName ? " 관리자 — 이 현장 전체가 함께 바뀝니다" : " 관리자만 변경 가능");
   const note=document.getElementById("siteSecNote");
@@ -3459,6 +3496,8 @@ document.getElementById("invPhotoViewClose").onclick=()=>closeModal("invPhotoMod
 document.querySelectorAll("#invNewSub .btn").forEach(b=>b.onclick=()=>setInvNewSub(b.dataset.s));
 document.querySelectorAll("#invViewTabs .btn").forEach(b=>b.onclick=()=>setInvView(b.dataset.v));
 document.getElementById("siteSched").onclick=schedEnd;
+document.getElementById("schedEndCancel").onclick=()=>closeModal("schedEndModal");
+document.getElementById("schedEndOk").onclick=schedEndGo;
 document.getElementById("schedClose").onclick=()=>closeModal("schedModal");
 document.getElementById("schedCount").onclick=openSchedModal;
 document.getElementById("invAdmCancel").onclick=()=>closeModal("invAdmModal");
