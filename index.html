@@ -709,7 +709,7 @@
       <button class="btn" id="siteSave">저장</button>
     </div>
     <div class="modal-actions" id="siteDeleteRow" style="display:none;">
-      <button class="btn danger" id="siteDelete" style="flex:1;">이 현장 삭제 (내가 추가한 현장만)</button>
+      <button class="btn danger" id="siteDelete" style="flex:1;">이 현장 삭제</button>
     </div>
   </div>
 </div>
@@ -1206,6 +1206,7 @@ async function loadSheets(){
       PERSON_TABS=new Set(tabs.map(t=>t.name.trim()).filter(n=>!/^전체/.test(n)));
       SITES=mergeTabs(tabs);
       pruneAddedSites();   // 시트에 반영된 추가 현장을 폰에서 정리 (대수를 찍기 전에)
+      pruneDeleted();      // 시트에서 진짜 사라진 현장은 더 숨길 필요가 없다
       applyServerChecks(j.checks);   // ||{} 를 뺌 - 아래 함수가 '못 받음'과 '빈 값'을 구분해야 함
       applyServerNotes(j.notes||{});
       regs=j.regs||{}; insp=j.insp||{}; ins=j.ins||{}; insp2=j.insp2||{};
@@ -1228,6 +1229,7 @@ async function loadSheets(){
       PERSON_TABS=new Set(tabs.map(t=>t.name.trim()).filter(n=>!/^전체/.test(n)));
       SITES=mergeTabs(ok);
       pruneAddedSites();
+      pruneDeleted();
       st.textContent=`현장 ${SITES.length+addedSites.length}건 로드됨 (탭 ${ok.length}/${tabs.length}${fail?` · 실패 ${fail}`:""})`;
     }
     try{ if(SITES.length) lsSet("hg_cacheSites", SITES); }catch(e){} // 다음에 바로 열리도록 저장
@@ -1339,7 +1341,11 @@ async function flushPending(){
         continue;
       }
       pendingQueue.shift(); savePending();
-      if(p.type==="invtx" || p.type==="invitem" || p.type==="invedit" || p.type==="invphoto" || p.type==="invprice") invApplySent(p, j);   // 보낸 입출고·새 자재·수정을 폰의 재고 목록에도 반영
+      if(p.type==="invtx" || p.type==="invitem" || p.type==="invedit" || p.type==="invphoto" || p.type==="invprice") invApplySent(p, j);
+      else if(p.type==="sitedel"){   // 서버가 받아 줬을 때만 기억한다
+        const nn=normNo(p.elevNo);
+        if(nn && deletedNos.indexOf(nn)<0){ deletedNos.push(nn); saveDeleted(); }
+      }   // 보낸 입출고·새 자재·수정을 폰의 재고 목록에도 반영
     }
   }catch(e){
     console.warn("점검기록 동기화 대기:",e);
@@ -2198,6 +2204,22 @@ function saveInvNew(){
 /* 앱에서 추가한 현장이 시트에 반영되고 나면 폰에 남은 사본을 정리한다.
    이걸 안 하면 [시트에서 온 것] + [폰에 남은 것] 이 겹쳐서
    같은 현장이 두 번 보이고 전체 대수·진행률도 부풀려진다. */
+/* 관리자가 지운 승강기번호. 시트에서 실제로 사라질 때까지만 들고 있다가 버린다 */
+let deletedNos = lsGet("hg_deleted", []);
+function saveDeleted(){ lsSet("hg_deleted", deletedNos); }
+function pruneDeleted(){
+  if(!SITES.length || !deletedNos.length) return;
+  const have=new Set(SITES.map(x=>normNo(x.elevNo)).filter(Boolean));
+  const before=deletedNos.length;
+  deletedNos=deletedNos.filter(n=>have.has(n));   // 시트에서 사라졌으면 더 숨길 필요가 없다
+  if(deletedNos.length!==before) saveDeleted();
+}
+/* 지워졌거나 지우는 중이라 화면에서 빼야 하는 현장인가 */
+function siteHidden(s){
+  const nn=normNo(s.elevNo); if(!nn) return false;
+  if(deletedNos.indexOf(nn)>=0) return true;
+  return pendingQueue.some(p=>p.type==="sitedel" && normNo(p.elevNo)===nn);
+}
 function pruneAddedSites(){
   if(!SITES.length || !addedSites.length) return;
   const nos=new Set(), keys=new Set();
@@ -2220,7 +2242,7 @@ function pruneAddedSites(){
 /* ---------- 현장 병합(원본 + 추가 + 수정 적용) ---------- */
 function siteKey(s){ return s.source==="added" ? "A:"+s.id : "S:"+s.elevNo+":"+s.name; }
 function getAllSites(){
-  const all=[...SITES, ...addedSites];
+  const all=[...SITES.filter(x=>!siteHidden(x)), ...addedSites];
   return all.map(s=>{
     const k=siteKey(s);
     const o = edits[k] ? {...s, ...edits[k], _key:k} : {...s, _key:k};
@@ -2827,8 +2849,11 @@ function openSiteModal(key){
     setField("f_type",s.type);setField("f_month",s.month);setField("f_assignee",s.assignee);
     setField("f_access",s.access);
     setField("f_memo",s.memo);setField("f_owner",s.owner);setField("f_emergency",s.emergency);
-    // 내가 추가한 현장만 삭제 버튼 노출
-    delRow.style.display = s.source==="added" ? "flex":"none";
+    // 내가 추가한 현장은 누구나, 시트에 있는 현장은 관리자만 지울 수 있다
+    const mine = s.source==="added";
+    delRow.style.display = (mine || invAdmin()) ? "flex" : "none";
+    const delBtn=document.getElementById("siteDelete");
+    if(delBtn) delBtn.textContent = mine ? "이 현장 삭제 (내가 추가한 현장)" : "이 현장 삭제 (관리자)";
   }else{
     note.textContent="이 현장 전체에 함께 적용";
     title.textContent="현장 추가";
@@ -2980,18 +3005,40 @@ async function saveSite(){
   buildAssigneeFilter(); render();
 }
 
-function deleteAddedSite(){
+async function deleteAddedSite(){
   if(!editingKey) return;
-  const s=getAllSites().find(x=>x._key===editingKey);
-  if(!s||s.source!=="added"){ toast("추가한 현장만 삭제할 수 있습니다"); return; }
-  if(!confirm("① 이 현장을 삭제할까요?")) return;
-  if(!confirm("② 삭제하면 복구할 수 없습니다. 계속할까요?")) return;
-  if(!confirm("③ 마지막 확인입니다. 정말 삭제하시겠습니까?")) return;
-  addedSites=addedSites.filter(x=>("A:"+x.id)!==editingKey);
-  delete edits[editingKey];
-  saveAdded(); saveEdits();
-  closeModal("siteModal"); toast("현장 삭제됨");
+  const s=getAllSites().find(x=>x._key===editingKey); if(!s) return;
+  const mine = s.source==="added";
+  if(!mine && !invAdmin()){ toast("시트에 있는 현장은 관리자만 지울 수 있습니다"); return; }
+  const what = (s.name||"(이름없음)") + (s.elevNo ? "  ·  "+s.elevNo : "");
+  const n = getAllSites().filter(x=>normText(x.name)===normText(s.name) && normText(x.addr)===normText(s.addr)).length;
+  // ① 무엇을 지우는지 보여 주고 묻는다
+  if(!confirm(`① 이 현장을 지울까요?\n\n${what}\n${s.addr||""}\n담당 ${s.assignee||"-"}`
+      + (n>1 ? `\n\n이 건물에 승강기 ${n}대가 있습니다 — 지금 고른 1대만 지웁니다.` : ""))) return;
+  if(mine){
+    if(!confirm("② 삭제하면 복구할 수 없습니다. 계속할까요?")) return;
+    if(!confirm("③ 마지막 확인입니다. 정말 삭제하시겠습니까?")) return;
+    addedSites=addedSites.filter(x=>("A:"+x.id)!==editingKey);
+    delete edits[editingKey];
+    saveAdded(); saveEdits();
+    closeModal("siteModal"); toast("현장 삭제됨");
+    buildAssigneeFilter(); render();
+    return;
+  }
+  // 시트에 있는 현장 - 관리자만. 되돌릴 수 없으니 한 번 더 묻는다
+  if(!confirm("② 시트에서 지웁니다.\n\n「전체 현장」과 담당자 탭에서 이 줄이 사라집니다.\n"
+            + "지운 내용은 「앱_삭제현장」 탭에 남겨 두니 되살릴 수는 있습니다.\n\n계속할까요?")) return;
+  if(!confirm(`③ 마지막 확인입니다.\n\n${what}\n\n정말 지우시겠습니까?`)) return;
+  const live=await invAdmCheck();
+  if(live===null){ toast("연결된 뒤에 지워 주세요 — 삭제는 오프라인에서 안 됩니다"); return; }
+  if(!live){ toast("관리자 로그인이 만료됐습니다 — 자재 창에서 다시 로그인해 주세요"); return; }
+  pendingQueue.push({ token:APP_TOKEN, type:"sitedel", elevNo:s.elevNo, user:getUserName()||"", _adm:true });
+  savePending();
+  delete edits[editingKey]; saveEdits();
+  closeModal("siteModal");
+  toast(`현장 삭제 — ${what}`);
   buildAssigneeFilter(); render();
+  flushPending();
 }
 
 /* =========================================================================
