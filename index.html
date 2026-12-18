@@ -366,6 +366,10 @@
   .inv-photo .ip-load{padding:22px 4px;text-align:center;color:var(--muted);font-size:.76em;}
   .inv-photo .ip-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
   .inv-cam{font-size:.95em;}
+  /* 자재 보관 위치 - 누구나 본다 */
+  .inv-loc{display:inline-block;padding:1px 7px;border-radius:var(--pill);background:var(--neutral-bg);
+           color:var(--neutral-fg);font-size:.74em;font-weight:700;white-space:nowrap;vertical-align:middle;}
+  #invLocModal{z-index:115;}
   /* 자재 단가 - 관리자로 로그인했을 때만 그려진다 */
   .inv-row .inv-price{font-size:.76em;color:var(--muted);margin-top:3px;}
   .inv-row .inv-price b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums;}
@@ -540,6 +544,8 @@
     </div>
     <div class="field"><label>품명 (필수)</label><input type="text" id="invNew_name" placeholder="예: HIP 보드"></div>
     <div class="field"><label>규격 · 모델</label><input type="text" id="invNew_spec" placeholder="예: STVF용 / 12V 7A"></div>
+    <div class="field" id="invNewLocField" style="display:none"><label>보관 위치 <span class="sec-note">관리자만 · 예: D-110</span></label>
+      <input type="text" id="invNew_loc" list="invLocList" maxlength="40" placeholder="예: D-110"></div>
     <div class="field" id="invNewPriceField" style="display:none"><label>단가 <span class="sec-note">관리자만 보입니다 · 비워 두면 안 적습니다</span></label>
       <div class="inv-two">
         <input type="number" id="invNew_buy" min="0" step="any" inputmode="decimal" placeholder="매입가">
@@ -598,6 +604,21 @@
     <div class="modal-actions">
       <button class="btn secondary" id="invAdmCancel">취소</button>
       <button class="btn" id="invAdmOk">로그인</button>
+    </div>
+  </div>
+</div>
+
+<!-- 보관 위치 (관리자만 적는다) -->
+<div class="modal-back" id="invLocModal">
+  <div class="modal">
+    <h3 id="invLocTitle">보관 위치</h3>
+    <div class="field"><label>위치 <span class="sec-note">예: D-110 · 창고A 2단 · 1호차</span></label>
+      <input type="text" id="invLoc_v" list="invLocList" maxlength="40" placeholder="예: D-110"></div>
+    <datalist id="invLocList"></datalist>
+    <div class="inv-adm">비우고 저장하면 위치를 지웁니다. 직원들은 자재 목록에서 바로 보입니다.</div>
+    <div class="modal-actions">
+      <button class="btn secondary" id="invLocCancel">취소</button>
+      <button class="btn" id="invLocSave">저장</button>
     </div>
   </div>
 </div>
@@ -667,6 +688,7 @@
   <div class="modal">
     <h3 id="invTxTitle">자재</h3>
     <div class="inv-now">현재 수량 <b id="invTxQty">-</b> <button class="btn ghost sm" id="invAdjBtn" style="margin-left:8px">재고 맞추기 (실사)</button></div>
+    <div class="inv-adm" id="invTxLoc" style="display:none"></div>
     <div class="inv-adm" id="invTxPrice" style="display:none"></div>
     <div class="inv-photo" id="invTxPhoto"></div>
     <input type="file" id="invPhotoFile" accept="image/*" multiple style="display:none">
@@ -1395,7 +1417,7 @@ async function flushPending(){
         continue;
       }
       pendingQueue.shift(); savePending();
-      if(p.type==="invtx" || p.type==="invitem" || p.type==="invedit" || p.type==="invphoto" || p.type==="invprice") invApplySent(p, j);
+      if(p.type==="invtx" || p.type==="invitem" || p.type==="invedit" || p.type==="invphoto" || p.type==="invprice" || p.type==="invloc") invApplySent(p, j);
       else if(p.type==="sitedel"){   // 서버가 받아 줬을 때만 기억한다
         const nn=normNo(p.elevNo);
         if(nn && deletedNos.indexOf(nn)<0){ deletedNos.push(nn); saveDeleted(); }
@@ -1456,7 +1478,7 @@ async function invAdmLogout(){
   if(inv){ inv.pz=0; (inv.items||[]).forEach(it=>{ delete it.pb; delete it.ps; }); lsSet("hg_inv",inv); }
   if(invView==="price") invView="stock";
   renderInvAdmBar(); renderInv();
-  if(invCur) renderInvTxPrice(invCur);
+  if(invCur){ renderInvTxPrice(invCur); renderInvTxLoc(invCur); }
   toast(drop ? `로그아웃 — 아직 못 보낸 단가 수정 ${drop}건은 버렸습니다` : "로그아웃 — 단가를 숨겼습니다");
   if(key && APPS_SCRIPT_URL){
     try{ await fetch(APPS_SCRIPT_URL,{ method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"},
@@ -1585,6 +1607,50 @@ function renderInvTxPrice(code){
   const b=document.getElementById("invTxPriceBtn");
   if(b) b.onclick=()=>openInvPrice(code);
 }
+/* ---------- 자재 보관 위치 ----------
+   어디 있는지는 직원이 알아야 가지러 가므로 보는 건 누구나.
+   적는 것만 관리자로 막는다 (아무나 고치면 금세 엉킨다) */
+function invLocsUsed(){
+  return [...new Set(((inv&&inv.items)||[]).map(x=>x.lo).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ko"));
+}
+function renderInvTxLoc(code){
+  const box=document.getElementById("invTxLoc"); if(!box) return;
+  const it=invItem(code), adm=invAdmin();
+  if(!it || it.temp || (!it.lo && !adm)){ box.style.display="none"; box.innerHTML=""; return; }
+  box.style.display="";
+  box.innerHTML=`보관 위치 <b>${it.lo?esc(it.lo):"-"}</b>`
+    + (adm?` <button class="btn ghost sm" id="invTxLocBtn">${it.lo?"위치 수정":"위치 적기"}</button>`:"");
+  const b=document.getElementById("invTxLocBtn");
+  if(b) b.onclick=()=>openInvLoc(code);
+}
+let invLocCur=null;
+function openInvLoc(code){
+  if(!invAdmin()){ toast("관리자만 위치를 적을 수 있습니다"); return; }
+  const it=invItem(code);
+  if(!it || it.temp){ toast("새 자재 등록이 전송된 뒤에 위치를 넣을 수 있습니다"); return; }
+  invLocCur=code;
+  document.getElementById("invLocTitle").textContent=it.n+(it.sp?" · "+it.sp:"");
+  document.getElementById("invLoc_v").value=it.lo||"";
+  // 이미 쓰고 있는 위치를 골라 쓸 수 있게 (오타로 같은 자리가 둘이 되는 걸 막는다)
+  document.getElementById("invLocList").innerHTML=invLocsUsed().map(v=>`<option value="${esc(v)}">`).join("");
+  openModalById("invLocModal");
+  setTimeout(()=>{ const i=document.getElementById("invLoc_v"); if(i) i.focus(); }, 80);
+}
+function saveInvLoc(){
+  const code=invLocCur, it=invItem(code);
+  if(!it){ closeModal("invLocModal"); return; }
+  if(!invAdmin()){ toast("관리자만 위치를 적을 수 있습니다"); return; }
+  const v=(document.getElementById("invLoc_v").value||"").replace(/\s+/g," ").trim().slice(0,40);
+  it.lo = v || undefined;
+  if(v===""){ delete it.lo; }
+  if(inv) lsSet("hg_inv",inv);
+  pendingQueue.push({ token:APP_TOKEN, type:"invloc", code:code, loc:v, _adm:true });
+  savePending();
+  closeModal("invLocModal");
+  renderInv(); renderInvTxLoc(code);
+  toast(v ? `위치 저장 — ${v}` : "위치를 지웠습니다");
+  flushPending();
+}
 let invPriceCur=null;
 function openInvPrice(code){
   if(!invAdmin()){ toast("관리자만 단가를 고칠 수 있습니다"); return; }
@@ -1621,7 +1687,7 @@ function renderInvPrice(box, words, sec){
     if(it.temp) return false;                      // 아직 코드가 없는 새 자재는 단가를 못 붙인다
     if(sec && it.s!==sec) return false;
     if(!words.length) return true;
-    const hay=normText(`${it.s} ${it.n} ${it.sp} ${it.c} ${it.g}`);
+    const hay=normText(`${it.s} ${it.n} ${it.sp} ${it.c} ${it.g} ${it.lo||""}`);
     return words.every(w=>hay.includes(w));
   });
   let tb=0, ts=0, nset=0;
@@ -1639,7 +1705,7 @@ function renderInvPrice(box, words, sec){
     return `<div class="inv-prow" data-c="${it.c}">
       <div class="pr-main">
         <div class="pr-name">${esc(it.n)}${it.sp?` <span class="inv-spec">${esc(it.sp)}</span>`:""}</div>
-        <div class="pr-sub">${esc(it.s)} · 재고 ${q}개${amt===null?" · <b>단가 없음</b>":` · 재고금액 ${invWon(amt)}원`}</div>
+        <div class="pr-sub">${esc(it.s)} · 재고 ${q}개${amt===null?" · <b>단가 없음</b>":` · 재고금액 ${invWon(amt)}원`}${it.lo?" · 📍 "+esc(it.lo):""}</div>
       </div>
       <div class="pr-num"><div>매입 <b>${invWon(it.pb)}</b></div><div>판매 <b>${invWon(it.ps)}</b></div></div>
     </div>`;
@@ -1792,7 +1858,7 @@ function renderInv(){
   const all=invAllItems().filter(it=>{
     if(sec && it.s!==sec) return false;
     if(!words.length) return true;
-    const hay=normText(`${it.s} ${it.n} ${it.sp} ${it.c} ${it.g}`);
+    const hay=normText(`${it.s} ${it.n} ${it.sp} ${it.c} ${it.g} ${it.lo||""}`);   // 위치로도 찾을 수 있게
     return words.every(w=>hay.includes(w));
   });
   const LIMIT=150, rows=all.slice(0,LIMIT);
@@ -1806,7 +1872,7 @@ function renderInv(){
     const qv=invQty(it), pend=invPendingDelta(it.c);
     return `<div class="inv-row${qv<=0?" zero":""}" data-c="${it.c}">
       <div class="inv-main">
-        <div class="inv-name">${esc(it.n)}${it.sp?` <span class="inv-spec">${esc(it.sp)}</span>`:""}</div>
+        <div class="inv-name">${esc(it.n)}${it.sp?` <span class="inv-spec">${esc(it.sp)}</span>`:""}${it.lo?` <span class="inv-loc">📍 ${esc(it.lo)}</span>`:""}</div>
         <div class="inv-sub">${esc(it.s)}${it.g==="인버터"?" · 인버터":""} · ${it.temp?`<span class="inv-pend">새 자재 · 등록 전송 대기</span>`:it.c}${pend&&!it.temp?` · <span class="inv-pend">전송 대기 ${pend>0?"+":""}${invRound(pend)}</span>`:""}${invCamTag(it)}</div>
         ${invAdmin()&&!it.temp?`<div class="inv-price">매입 <b>${invWon(it.pb)}</b> · 판매 <b>${invWon(it.ps)}</b></div>`:""}
       </div>
@@ -1832,6 +1898,7 @@ function openInvTx(code, keepForm){
   invCur=code;
   document.getElementById("invTxTitle").textContent = it.n + (it.sp?" · "+it.sp:"");
   document.getElementById("invTxQty").textContent = invQty(it);
+  renderInvTxLoc(code);
   renderInvTxPrice(code);
   renderInvTxPhoto(code);
   document.getElementById("invTxUser").textContent = lsGet("hg_username","") || "(처음 기록할 때 입력)";
@@ -1908,6 +1975,7 @@ function invApplySent(p, j){
     const code=j&&j.code; if(!code) return;
     let it=inv.items.find(x=>x.c===code);
     if(!it){ it={c:code,s:p.sec,g:p.sub,n:p.name,sp:p.spec||"",q:0}; inv.items.push(it); }
+    if(invAdmin() && p.loc) it.lo=p.loc;   // 등록할 때 같이 넣은 위치
     if(invAdmin()){   // 등록할 때 같이 넣은 단가를 화면에도 반영
       if(p.buy!=="" && p.buy!==undefined) it.pb=Number(p.buy);
       if(p.sell!=="" && p.sell!==undefined) it.ps=Number(p.sell);
@@ -1923,6 +1991,9 @@ function invApplySent(p, j){
       p._photos.forEach(src=>pendingQueue.push({ token:APP_TOKEN, type:"invphoto", id:invNewId(), code:code, mime:"image/jpeg", img:src, user:p.user }));
       savePending();
     }
+  }else if(p.type==="invloc"){
+    const lit=inv.items.find(x=>x.c===p.code);
+    if(lit && j && "lo" in j){ if(j.lo) lit.lo=j.lo; else delete lit.lo; }
   }else if(p.type==="invprice"){
     const qit=inv.items.find(x=>x.c===p.code);
     if(qit && j){   // 서버가 실제로 쓴 값으로 맞춘다
@@ -2282,7 +2353,10 @@ function openInvNew(prefill){
   document.getElementById("invNew_spec").value="";
   document.getElementById("invNew_buy").value="";
   document.getElementById("invNew_sell").value="";
+  document.getElementById("invNew_loc").value="";
   document.getElementById("invNewPriceField").style.display = invAdmin() ? "" : "none";
+  document.getElementById("invNewLocField").style.display = invAdmin() ? "" : "none";
+  document.getElementById("invLocList").innerHTML=invLocsUsed().map(v=>`<option value="${esc(v)}">`).join("");
   document.getElementById("invNew_q").value="1";
   document.getElementById("invNew_date").value=todayStr();
   document.getElementById("invNew_site").value="";
@@ -2327,6 +2401,7 @@ function saveInvNew(){
     memo:document.getElementById("invNew_memo").value.trim(), user:user,
     buy:(invAdmin()?document.getElementById("invNew_buy").value.trim():""),
     sell:(invAdmin()?document.getElementById("invNew_sell").value.trim():""),
+    loc:(invAdmin()?document.getElementById("invNew_loc").value.trim():""),
     _adm:invAdmin(),
     _photos:(invPhotoReady() ? invNewPhotos.slice(0, invPhotoMax()) : []) });   // 사진은 서버가 코드를 붙인 뒤에 따로 보낸다 (_ 로 시작해서 이 기록과 함께는 안 보냄)
   savePending();
@@ -3503,6 +3578,9 @@ document.getElementById("schedCount").onclick=openSchedModal;
 document.getElementById("invAdmCancel").onclick=()=>closeModal("invAdmModal");
 document.getElementById("invAdmOk").onclick=invAdmLogin;
 document.getElementById("invAdm_pw").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); invAdmLogin(); } };
+document.getElementById("invLocCancel").onclick=()=>closeModal("invLocModal");
+document.getElementById("invLocSave").onclick=saveInvLoc;
+document.getElementById("invLoc_v").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); saveInvLoc(); } };
 document.getElementById("invPriceCancel").onclick=()=>closeModal("invPriceModal");
 document.getElementById("invPriceSave").onclick=saveInvPrice;
 document.getElementById("siteCancel").onclick=()=>closeModal("siteModal");
